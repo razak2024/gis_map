@@ -8,6 +8,8 @@ from folium.plugins import Fullscreen, MeasureControl
 from sklearn.cluster import DBSCAN
 from streamlit_folium import st_folium
 
+import pressure
+
 DEFAULT = Path(__file__).with_name("Well_Register_GIS.xlsx")
 COLORS = {"Green": "#2e9e4f", "Yellow": "#f2c200", "Orange": "#ee7d11",
           "Red": "#d62828", "Not assessed": "#8a8f98"}
@@ -73,6 +75,27 @@ with st.sidebar:
         st.info("Upload a well register to start.")
         st.stop()
     df = load(upload or DEFAULT)
+    st.header("Pressure data")
+    p_file = st.file_uploader("Annuli pressures (.xlsx)", type="xlsx")
+    p_src = p_file or Path(__file__).with_name("annuli_data.xlsx")
+    table = None
+    if p_file is not None or p_src.exists():
+        sheet = st.selectbox("Sheet", pressure.sheets(p_src))
+        low = st.number_input("Pressure threshold (psig)", 1, 5000, 100, 50)
+        high = st.number_input("High pressure threshold (psig)", int(low), 10000, max(1000, int(low)), 100)
+        table = pressure.classify(pressure.read(p_src, sheet), low, high)
+        classes = dict(zip(table["key"], table["Pressure class"]))
+        # A status typed in the register takes priority over the pressure screening
+        empty = df["Integrity"] == "Not assessed"
+        df.loc[empty, "Integrity"] = df.loc[empty, "Well"].map(
+            lambda w: classes.get(pressure.key(w), "Not assessed"))
+        known = set(df["Well"].map(pressure.key))
+        table["In register"] = table["key"].isin(known)
+        st.download_button("Download classification (Excel)", pressure.to_excel(table, low, high),
+                           "pressure_classification.xlsx")
+        st.download_button("Download classification (CSV)",
+                           table.drop(columns="key").to_csv(index=False).encode("utf-8-sig"),
+                           "pressure_classification.csv", "text/csv")
     demo = st.toggle("Demo mode (simulated assessments)")
     if demo:
         df = simulate(df)
@@ -149,7 +172,12 @@ with right:
         for key, value in row.iloc[0].items():
             st.markdown(f"**{key}:** {'-' if pd.isna(value) else value}")
 
-tab1, tab2 = st.tabs(["Clustered critical wells", "Filtered wells"])
+tab1, tab2, tab3 = st.tabs(["Clustered critical wells", "Filtered wells", "Pressure classification"])
+with tab3:
+    if table is None:
+        st.write("Load a pressure file in the sidebar.")
+    else:
+        st.dataframe(table.drop(columns="key"), hide_index=True, width="stretch")
 with tab1:
     if hot.empty:
         st.write("No cluster with these settings. Try a larger distance or fewer wells.")
