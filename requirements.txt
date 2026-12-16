@@ -1,0 +1,7 @@
+streamlit>=1.50
+streamlit-folium
+folium
+pandas
+numpy
+openpyxl
+scikit-learn
